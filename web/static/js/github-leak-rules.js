@@ -1,6 +1,6 @@
 /* GitHub leak rule normalization and DOM-safe settings editor. */
 const GitHubLeakRules = (() => {
-    const MAX_RULES = 40;
+    const MAX_RULES = 100;
     const MAX_TERMS = 6;
     const MAX_NAME_BYTES = 100;
     const MAX_TERM_BYTES = 200;
@@ -262,7 +262,7 @@ const GitHubLeakRules = (() => {
             name.type = 'text';
             name.maxLength = MAX_NAME_BYTES;
             name.autocomplete = 'off';
-            name.placeholder = '例如：example-corp-clientid';
+            name.placeholder = '例如：meituan-clientid';
             name.value = String(value.name || '');
             name.dataset.ghlRuleName = '1';
             const nameError = make('small', 'form-hint ghl-settings-rule-error');

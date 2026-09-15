@@ -865,7 +865,7 @@ function renderAssetRows() {
         const statusLabel = asset.status === 'inactive' ? assetT('assets.statusInactive', '停用') : assetT('assets.statusActive', '活跃');
         return `<tr>
             <td class="asset-check-cell"><input type="checkbox" class="theme-checkbox" ${assetPageState.selected.has(asset.id) ? 'checked' : ''} onchange="toggleAssetSelection(${index},this.checked)" aria-label="${escapeHtml(assetT('assets.selectAsset', '选择资产'))}"></td>
-            <td><div class="asset-target-cell"><button class="asset-target-link" title="${escapeHtml(targetHint)}" onclick="openAssetDetail(${index})">${escapeHtml(assetTargetLabel(asset))}</button>${externalLink}</div>${assetPriorityMarkup(asset)}</td>
+            <td><div class="asset-target-cell"><button class="asset-target-link" title="${escapeHtml(targetHint)}" onclick="openAssetDetail(${index})">${escapeHtml(assetTargetLabel(asset))}</button>${externalLink}</div>${assetPriorityMarkup(asset)}${assetFrameworkMarkup(asset)}${assetFingerprintMarkup(asset)}</td>
             <td><span class="asset-service" title="${escapeHtml(service)}">${escapeHtml(service)}</span></td>
             <td>${asset.project_name ? `<span class="asset-project-badge">${escapeHtml(asset.project_name)}</span>` : '<span class="muted">-</span>'}</td>
             <td>${assetOwnershipMarkup(asset)}</td>
@@ -1223,6 +1223,73 @@ function updateAssetScanApprovalFields() {
     }
 }
 
+function ensureAssetScanTypeControl() {
+    // Older running servers retain the HTML template in memory. Install the same
+    // control from the fresh static script so this change needs no server restart.
+    if (!document.getElementById('asset-scan-type')) {
+        document.getElementById('asset-scan-targets').insertAdjacentHTML('afterend',
+            '<label class="asset-editor-field"><span>扫描类型</span><select id="asset-scan-type" onchange="updateAssetScanType()"><option value="vulnerability">漏洞扫描</option><option value="fingerprint">指纹识别（技术框架 → 资产标签）</option></select></label>');
+    }
+}
+
+function assetFingerprintInstructions() {
+    return '仅识别所选资产的 Web 技术框架：读取公开首页及同站引用脚本，识别结果自动加入资产标签。每资产最多 4 次 GET，不登录、不验证漏洞、不扩展到其他资产。不修改漏洞扫描状态；未命中不代表没有该框架。非 Web 服务跳过。';
+}
+
+async function updateAssetScanType() {
+    const fingerprint = document.getElementById('asset-scan-type').value === 'fingerprint';
+    const taskMode = fingerprint || assetPageState.scanMode === 'task';
+    const prompt = document.getElementById('asset-scan-prompt');
+    if (fingerprint && !prompt.readOnly) assetPageState.vulnerabilityPrompt = prompt.value;
+    prompt.readOnly = fingerprint;
+    prompt.value = fingerprint ? assetFingerprintInstructions() : (assetPageState.vulnerabilityPrompt || assetScanPromptDefault());
+    document.getElementById('asset-scan-skill-guide').hidden = fingerprint;
+    document.getElementById('asset-scan-channel-wrap').hidden = !taskMode;
+    document.getElementById('asset-scan-execute-wrap').hidden = !taskMode;
+    document.getElementById('asset-scan-title').textContent = fingerprint ? '创建指纹识别任务' : (taskMode ? '创建扫描任务' : '发送到对话');
+    document.getElementById('asset-scan-hint').textContent = fingerprint
+        ? '仅处理当前所选资产，每 100 个资产合并一条任务。支持暂停、续跑；重新创建任务会重新识别。结果显示为“技术:框架名”和指纹状态标签，可点击筛选。'
+        : '可使用 {{asset_id}}、{{target}}、{{host}}、{{ip}}、{{domain}}、{{port}} 占位符；创建任务时会为每个资产生成一条任务。';
+    const button = document.getElementById('asset-scan-submit');
+    button.textContent = taskMode ? '创建任务' : '确认发送';
+    if (taskMode && !assetPageState.scanChannelReady) {
+        button.disabled = true;
+        try { await loadScanAIChannelSelect('asset-scan-ai-channel'); assetPageState.scanChannelReady = true; }
+        catch (error) { appAlert(error.message); return; }
+        finally { button.disabled = false; }
+    }
+}
+
+function assetFingerprintTasks(assets, jobPrefix) {
+    const ids = assets.map(asset => String(asset.id || ''));
+    if (!ids.length || ids.length > 10000 || new Set(ids).size !== ids.length || ids.some(id => !/^[A-Za-z0-9_-]{1,80}$/.test(id))) {
+        throw new Error('请选择 1–10000 个有效且不重复的已入库资产');
+    }
+    const tasks = [];
+    for (let offset = 0; offset < ids.length; offset += 100) {
+        const args = { job: `${jobPrefix}-${offset / 100}`, asset_ids: ids.slice(offset, offset + 100).join(',') };
+        tasks.push(`${assetFingerprintInstructions()}\n仅调用一次 asset_fingerprint_selected，参数原样使用以下 JSON：\n${JSON.stringify(args)}\n成功后仅汇总工具返回的数量与技术框架；失败则报告错误。禁止调用其他工具、修改参数或扩大范围。工具已回写标签，不要登记漏洞或更新漏洞扫描状态。`);
+    }
+    return tasks;
+}
+
+async function createAssetFingerprintTasks(assets, hitlConfig) {
+    const tasks = assetFingerprintTasks(assets, `fp-${crypto.randomUUID()}`);
+    const response = await apiFetch('/api/batch-tasks', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: `资产指纹识别（${assets.length} 个资产）`, tasks,
+            role: '资产指纹识别', agentMode: 'eino_single', scheduleMode: 'manual', concurrency: 1,
+            executeNow: !!document.getElementById('asset-scan-execute-now').checked,
+            aiChannelId: readScanAIChannel('asset-scan-ai-channel'),
+            projectId: commonAssetProjectId(assets), hitl: normalizeAssetScanHITLConfig(hitlConfig) })
+    });
+    if (!response.ok) throw new Error(await response.text());
+    const result = await response.json();
+    // Fingerprinting is independent of vulnerability scan links/status/history.
+    switchPage('tasks');
+    if (typeof showBatchQueueDetail === 'function') showBatchQueueDetail(result.queueId);
+}
+
 async function openAssetScanModal(mode, index) {
     const one = Number.isInteger(index) ? assetPageState.items[index] : null;
     const assets = one ? [one] : Array.from(assetPageState.selected.values());
@@ -1232,11 +1299,17 @@ async function openAssetScanModal(mode, index) {
     }
     assetPageState.scanMode = mode === 'task' ? 'task' : 'chat';
     assetPageState.scanAssets = assets;
+    ensureAssetScanTypeControl();
+    document.getElementById('asset-scan-type').value = 'vulnerability';
+    document.getElementById('asset-scan-prompt').readOnly = false;
+    document.getElementById('asset-scan-skill-guide').hidden = false;
+    assetPageState.scanChannelReady = false;
     const taskMode = assetPageState.scanMode === 'task';
     document.getElementById('asset-scan-channel-wrap').hidden = !taskMode;
     if (taskMode) {
         try { await loadScanAIChannelSelect('asset-scan-ai-channel'); }
         catch (error) { appAlert(error.message); return; }
+        assetPageState.scanChannelReady = true;
     }
     document.getElementById('asset-scan-title').textContent = taskMode ? assetT('assets.createScanTask', '创建扫描任务') : assetT('assets.sendToChat', '发送到对话');
     document.getElementById('asset-scan-subtitle').textContent = assetT('assets.scanAssetCount', `${assets.length} 个资产`, { count: assets.length });
@@ -1292,7 +1365,9 @@ async function submitAssetScan() {
     const button = document.getElementById('asset-scan-submit');
     button.disabled = true;
     try {
-        if (assetPageState.scanMode === 'task') {
+        if (document.getElementById('asset-scan-type')?.value === 'fingerprint') {
+            await createAssetFingerprintTasks(assets, hitl);
+        } else if (assetPageState.scanMode === 'task') {
             await createAssetScanTasks(assets, template, hitl);
         } else {
             await sendAssetsToChat(assets, template, hitl);
@@ -1945,6 +2020,33 @@ function closeAssetDetail() {
 
 // Assessment priority is a curated tag, deliberately separate from risk_level
 // and criticality. Server-side tag filtering keeps pagination/selection honest.
+function assetFingerprintMarkup(asset) {
+    return (asset.tags || []).filter(tag => /^(指纹状态:(已识别|未命中|无法访问|非Web跳过)|指纹:active\/[A-Za-z0-9.]+)$/.test(tag))
+        .map(tag => `<button type="button" class="asset-tag" title="只读页面采集结果；未命中不等于不存在该框架。点击替换标签筛选。" onclick="setAssetFingerprintFilter('${assetEscapeAttr(tag)}')">${escapeHtml(tag.replace('指纹:active/', '技术:'))}</button>`).join('');
+}
+
+function setAssetFingerprintFilter(tag) {
+    if (!/^(指纹状态:(已识别|未命中|无法访问|非Web跳过)|指纹:active\/[A-Za-z0-9.]+)$/.test(tag)) return;
+    const input = document.getElementById('asset-tag-filter');
+    if (!input) return;
+    input.value = tag; clearAssetSelection(); syncAssetPriorityButtons(); loadAssets(1);
+}
+
+function assetFrameworkMarkup(asset) {
+    return (asset.tags || []).filter(tag => /^(框架:(HZero|Casdoor):(指纹匹配|历史报告|疑似)|关联:Casdoor:历史报告)$/.test(tag))
+        .map(tag => `<button type="button" class="asset-tag" title="历史信息或已有采集指纹，不代表当前漏洞；点击筛选同类（替换标签筛选）" onclick="setAssetFrameworkFilter('${assetEscapeAttr(tag)}')">${escapeHtml(tag)}</button>`).join('');
+}
+
+function setAssetFrameworkFilter(tag) {
+    if (!/^(框架:(HZero|Casdoor):(指纹匹配|历史报告|疑似)|关联:Casdoor:历史报告)$/.test(tag)) return;
+    const input = document.getElementById('asset-tag-filter');
+    if (!input) return;
+    input.value = tag;
+    clearAssetSelection();
+    syncAssetPriorityButtons();
+    loadAssets(1);
+}
+
 function assetPriorityPresentation(asset) {
     const tags = Array.isArray(asset?.tags) ? asset.tags : [];
     const tiers = [...new Set(tags.filter(t => /^优先级:P[1-4]$/.test(t)).map(t => t.slice(-2)))];

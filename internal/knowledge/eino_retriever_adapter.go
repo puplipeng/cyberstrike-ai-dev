@@ -13,8 +13,8 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-// VectorEinoRetriever implements [retriever.Retriever] on top of SQLite-stored embeddings + cosine similarity.
-// It returns prefetch-sized vector candidates only; rerank and post-process run in [knowledgePipelineRetriever].
+// VectorEinoRetriever retains its name for compatibility and now returns bounded
+// keyword + vector candidates; rerank/post-processing run in knowledgePipelineRetriever.
 type VectorEinoRetriever struct {
 	inner *Retriever
 }
@@ -29,7 +29,7 @@ func NewVectorEinoRetriever(r *Retriever) *VectorEinoRetriever {
 
 // GetType identifies this retriever for Eino callbacks.
 func (h *VectorEinoRetriever) GetType() string {
-	return "SQLiteVectorKnowledgeRetriever"
+	return "KnowledgeHybridRetriever"
 }
 
 // Retrieve runs vector search and returns [schema.Document] rows.

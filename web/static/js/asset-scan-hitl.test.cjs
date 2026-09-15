@@ -10,6 +10,64 @@ const css = fs.readFileSync('web/static/css/style.css', 'utf8');
 const zhCN = JSON.parse(fs.readFileSync('web/static/i18n/zh-CN.json', 'utf8'));
 const enUS = JSON.parse(fs.readFileSync('web/static/i18n/en-US.json', 'utf8'));
 
+test('指纹任务只包含所选 ID，100 个一批且不注入漏洞指南', () => {
+    const start=assets.indexOf('function assetFingerprintInstructions(');
+    const end=assets.indexOf('async function createAssetFingerprintTasks(',start);
+    const context=vm.createContext({});
+    vm.runInContext(assets.slice(start,end),context);
+    const tasks=context.assetFingerprintTasks(Array.from({length:101},(_,i)=>({id:`a-${i}`})),'fp-fixture');
+    assert.equal(tasks.length,2);
+    const args=tasks.map(t=>JSON.parse(t.split('\n')[2]));
+    assert.equal(args[0].asset_ids.split(',').length,100);
+    assert.equal(args[1].asset_ids,'a-100');
+    assert.notEqual(args[0].job,args[1].job);
+    assert.doesNotMatch(tasks.join(''),/src-6k-asset-scan/);
+    assert.throws(()=>context.assetFingerprintTasks([{id:'x'},{id:'x'}],'fp-fixture'));
+    assert.throws(()=>context.assetFingerprintTasks([],'fp-fixture'));
+});
+
+test('指纹队列保持通道和审批、不改漏洞扫描关联且可先创建不执行', async () => {
+    const start=assets.indexOf('async function createAssetFingerprintTasks(');
+    const end=assets.indexOf('async function openAssetScanModal(',start);
+    let payload;
+    const context=vm.createContext({
+        assetFingerprintTasks:()=>['fixture-only'],crypto:{randomUUID:()=> 'fixture'},
+        document:{getElementById:()=>({checked:false})},readScanAIChannel:()=> 'chosen-channel',
+        commonAssetProjectId:()=> 'project-fixture',normalizeAssetScanHITLConfig:x=>x,
+        apiFetch:async(url,options)=>{assert.equal(url,'/api/batch-tasks');payload=JSON.parse(options.body);return {ok:true,json:async()=>({queueId:'q'})};},
+        switchPage:()=>{}
+    });
+    vm.runInContext(assets.slice(start,end),context);
+    await context.createAssetFingerprintTasks([{id:'a'}],{mode:'approval'});
+    assert.equal(payload.role,'资产指纹识别');assert.equal(payload.aiChannelId,'chosen-channel');
+    assert.equal(payload.hitl.mode,'approval');assert.equal(payload.executeNow,false);
+    assert.equal(payload.projectId,'project-fixture');
+    assert.doesNotMatch(assets.slice(start,end),/recordAssetScanLinks|complete_asset_scan/);
+});
+
+test('切换指纹类型保留原提示词，并在单资产入口展示任务通道', async () => {
+    const start=assets.indexOf('async function updateAssetScanType(');
+    const end=assets.indexOf('function assetFingerprintTasks(',start);
+    const controls=new Map();
+    for(const id of ['type','prompt','skill-guide','channel-wrap','execute-wrap','title','hint','submit']) controls.set(`asset-scan-${id}`,{});
+    controls.get('asset-scan-type').value='fingerprint';
+    controls.get('asset-scan-prompt').value='用户的漏洞扫描要求';
+    const context=vm.createContext({document:{getElementById:id=>controls.get(id)},
+        assetPageState:{scanMode:'chat'},assetFingerprintInstructions:()=> '只读指纹规则',
+        assetScanPromptDefault:()=> 'default',loadScanAIChannelSelect:async()=>{},appAlert:()=>{}
+    });
+    vm.runInContext(assets.slice(start,end),context);
+    await context.updateAssetScanType();
+    assert.equal(controls.get('asset-scan-channel-wrap').hidden,false);
+    assert.equal(controls.get('asset-scan-skill-guide').hidden,true);
+    assert.equal(controls.get('asset-scan-prompt').readOnly,true);
+    controls.get('asset-scan-type').value='vulnerability';
+    await context.updateAssetScanType();
+    assert.equal(controls.get('asset-scan-prompt').value,'用户的漏洞扫描要求');
+    assert.equal(controls.get('asset-scan-channel-wrap').hidden,true);
+    assert.equal(controls.get('asset-scan-skill-guide').hidden,false);
+});
+
 function functionSource(source, name, nextName) {
     const start = source.indexOf(`function ${name}(`);
     const end = source.indexOf(`function ${nextName}(`, start);
@@ -105,7 +163,7 @@ test('单次扫描先持久化审批配置再发送，批量扫描随队列保�
     assert.match(batchSource, /hitl: normalizeAssetScanHITLConfig\(hitlConfig\)/);
     assert.match(chatSendSource, /confirmedAssetScanHITL/);
     assert.match(chatSendSource, /enabled: hitlMode !== HITL_MODE_OFF/);
-    assert.match(html, /assets\.js\?v=20260909-assetpriority2/);
+    assert.match(html, /assets\.js\?v=\d{8}-[a-z0-9]+/);
     assert.match(html, /chat\.js\?v=20260903-iterlimit1/);
     assert.match(html, /style\.css\?v=20260909-assetpriority2/);
 });

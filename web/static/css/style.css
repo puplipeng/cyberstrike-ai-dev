@@ -43225,7 +43225,11 @@ html[data-theme="dark"] .asset-scan-guide-details > div { border-color: rgba(52,
 .asset-scan-prompt-label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 650; }
 .asset-scan-prompt { width: 100%; min-height: 150px; padding: 12px; resize: vertical; border: 1px solid var(--border-color, #d8dee8); border-radius: 9px; background: var(--input-bg, #fff); color: var(--text-primary, #111827); font: inherit; line-height: 1.6; }
 .asset-scan-modal .form-hint { display: block; margin: 8px 0 14px; color: var(--text-secondary, #64748b); }
-.asset-scan-modal #asset-scan-execute-wrap[hidden] { display: none !important; }
+.asset-scan-modal #asset-scan-execute-wrap[hidden],
+.asset-scan-modal #asset-scan-channel-wrap[hidden],
+.asset-scan-modal #asset-scan-skill-guide[hidden] { display: none !important; }
+.asset-scan-modal #asset-scan-type { margin-bottom: 16px; }
+.asset-scan-modal .asset-scan-prompt[readonly] { min-height: 100px; max-height: 120px; }
 @media (max-width: 680px) { .asset-scan-guide-details,.asset-scan-approval-grid { grid-template-columns: 1fr; } }
 .asset-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
 .asset-editor-content { width: min(840px, calc(100vw - 32px)); max-height: calc(100vh - 48px); margin: 24px auto; }

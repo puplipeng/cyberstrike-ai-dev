@@ -81,7 +81,7 @@ test('runtime renders every named rule, canonical query and enabled state safely
     assert.ok(!html.includes(rawToken));
 });
 
-test('runtime keeps all configured rules through the 40-rule settings limit', () => {
+test('runtime keeps all configured rules through the 100-rule settings limit', () => {
     const thirtyThree = Array.from({ length: 33 }, (_, index) => ({
         name: `rule-${index + 1}`,
         enabled: true,
@@ -90,14 +90,14 @@ test('runtime keeps all configured rules through the 40-rule settings limit', ()
     assert.equal(githubLeaks.normalizeRuntimeRules({ rules: thirtyThree }).length, 33);
     assert.match(githubLeaks.runtimeRulesHTML({ rules: thirtyThree }), /class="ghl-runtime-rules-count">33<\/span>/);
 
-    const fortyOne = [...thirtyThree, ...Array.from({ length: 8 }, (_, index) => ({
+    const hundredOne = [...thirtyThree, ...Array.from({ length: 68 }, (_, index) => ({
         name: `rule-${index + 34}`,
         enabled: true,
         query: `"term-${index + 34}" in:file`,
     }))];
-    const bounded = githubLeaks.normalizeRuntimeRules({ rules: fortyOne });
-    assert.equal(bounded.length, 40);
-    assert.equal(bounded.at(-1).name, 'rule-40');
+    const bounded = githubLeaks.normalizeRuntimeRules({ rules: hundredOne });
+    assert.equal(bounded.length, 100);
+    assert.equal(bounded.at(-1).name, 'rule-100');
 });
 
 test('the runtime rule inventory is collapsed by default and bounded when expanded', () => {

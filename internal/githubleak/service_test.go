@@ -1048,4 +1048,40 @@ func TestRunTimeoutScalesWithEnabledRuleCount(t *testing.T) {
 	if got := runTimeoutForRules(settings, 1); got != 30*time.Minute {
 		t.Fatalf("single-rule timeout = %s, want 30m", got)
 	}
+	settings.RequestTimeoutSeconds = 120 // maximum configurable application timeout
+	want := time.Duration(MaxRules)*(settings.interval()+settings.timeout()) + time.Duration(maxFreshnessChecksPerRun)*metadataInterval + settings.timeout() + 5*time.Minute
+	if got := runTimeoutForRules(settings, MaxRules); got != want || got > 6*time.Hour {
+		t.Fatalf("full-capacity timeout = %s; need %s within 6h", got, want)
+	}
+}
+
+func TestServiceExecutesFullRuleCapacityWithoutTruncation(t *testing.T) {
+	store := newServiceTestPersistence()
+	provider := &serviceTestProvider{results: make([]SearchResult, MaxRules)}
+	settings := serviceSettings(false)
+	for i := 0; i < MaxRules; i++ {
+		settings.Rules = append(settings.Rules, Rule{Enabled: true, Name: fmt.Sprintf("capacity-%d", i), Keywords: []string{fmt.Sprintf("fixture-%d", i)}})
+	}
+	service, err := newService(store, settings, provider, serviceTestDetector{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.execute(context.Background(), service.settings, provider, service.detector)
+	run := waitForServiceRun(t, store.finished)
+	calls := provider.callSnapshot()
+	if run.Status != "success" || run.Requests != MaxRules || len(calls) != MaxRules {
+		t.Fatalf("full-capacity run status=%s requests=%d calls=%d", run.Status, run.Requests, len(calls))
+	}
+	for i, call := range calls {
+		if len(call.keywords) != 1 || call.keywords[0] != fmt.Sprintf("fixture-%d", i) {
+			t.Fatalf("rule %d missing or reordered", i)
+		}
+	}
+	runtime, err := service.RuntimeStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runtime.Rules) != MaxRules || runtime.Rules[MaxRules-1].Name != fmt.Sprintf("capacity-%d", MaxRules-1) {
+		t.Fatal("runtime rule list was truncated")
+	}
 }

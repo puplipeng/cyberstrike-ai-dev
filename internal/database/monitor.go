@@ -14,10 +14,9 @@ import (
 
 // SaveToolExecution 保存工具执行记录
 func (db *DB) SaveToolExecution(exec *mcp.ToolExecution) error {
-	// PostgreSQL TEXT requires UTF-8. Native Windows tools can still emit bytes in
-	// an OEM/legacy code page; keep the execution record instead of losing it.
-	safeError := strings.ToValidUTF8(exec.Error, "\uFFFD")
-	safePartialOutput := strings.ToValidUTF8(exec.PartialOutput, "\uFFFD")
+	// Native tools may emit invalid UTF-8 or NUL (valid UTF-8 but forbidden in
+	// PostgreSQL TEXT). Sanitize display fields without changing the caller's
+	// execution or JSON-encoded arguments/results, which escape control bytes.
 	argsJSON, err := json.Marshal(exec.Arguments)
 	if err != nil {
 		db.logger.Warn("序列化执行参数失败", zap.Error(err))
@@ -34,10 +33,7 @@ func (db *DB) SaveToolExecution(exec *mcp.ToolExecution) error {
 		}
 	}
 
-	var errorText sql.NullString
-	if safeError != "" {
-		errorText = sql.NullString{String: safeError, Valid: true}
-	}
+	errorText := sqlNullString(exec.Error)
 
 	var endTime sql.NullTime
 	if exec.EndTime != nil {
@@ -79,7 +75,7 @@ func (db *DB) SaveToolExecution(exec *mcp.ToolExecution) error {
 		exec.StartTime,
 		endTime,
 		durationMs,
-		sqlNullString(safePartialOutput),
+		sqlNullString(exec.PartialOutput),
 		exec.PartialOutputBytes,
 		partialTruncated,
 		partialUpdatedAt,
@@ -115,6 +111,7 @@ func (db *DB) UpdateToolExecutionResult(id string, result *mcp.ToolResult) error
 
 func sqlNullString(s string) sql.NullString {
 	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = strings.ReplaceAll(s, "\x00", "\uFFFD")
 	if s == "" {
 		return sql.NullString{}
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"cyberstrike-ai/internal/config"
+	"cyberstrike-ai/internal/githubleak"
 	"gopkg.in/yaml.v3"
 )
 
@@ -144,6 +145,9 @@ func TestNormalizeGitHubLeakMonitorConfigNamedRulesTakePrecedence(t *testing.T) 
 }
 
 func TestNormalizeGitHubLeakMonitorConfigAcceptsExpandedRuleCapacity(t *testing.T) {
+	if config.MaxGitHubLeakRules != githubleak.MaxRules {
+		t.Fatal("settings and worker rule limits differ")
+	}
 	rules := make([]config.GitHubLeakRuleConfig, config.MaxGitHubLeakRules)
 	for i := range rules {
 		rules[i] = config.GitHubLeakRuleConfig{
@@ -158,6 +162,10 @@ func TestNormalizeGitHubLeakMonitorConfigAcceptsExpandedRuleCapacity(t *testing.
 	}
 	if len(got.Rules) != config.MaxGitHubLeakRules {
 		t.Fatalf("normalized rule count = %d, want %d", len(got.Rules), config.MaxGitHubLeakRules)
+	}
+	rules = append(rules, config.GitHubLeakRuleConfig{Enabled: true, Name: "over-limit", Keywords: []string{"over-limit"}})
+	if _, err := normalizeGitHubLeakMonitorConfig(config.GitHubLeakMonitorConfig{Rules: rules}); err == nil {
+		t.Fatal("settings accepted more than the rule limit")
 	}
 }
 

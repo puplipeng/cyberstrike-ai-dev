@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 
@@ -16,7 +17,7 @@ import (
 	"go.uber.org/zap"
 )
 
-// Retriever 检索器：pgvector + Eino 嵌入，默认向量检索（余弦相似度、TopK、阈值），
+// Retriever uses bounded keyword and pgvector candidates with Eino post-processing.
 // 实现语义与 [retriever.Retriever] 适配层 [VectorEinoRetriever] 一致。
 type Retriever struct {
 	db       *sql.DB
@@ -33,6 +34,7 @@ type Retriever struct {
 
 // RetrievalConfig 检索配置
 type RetrievalConfig struct {
+	Aliases             map[string][]string
 	TopK                int
 	SimilarityThreshold float64
 	SubIndexFilter      string
@@ -114,19 +116,32 @@ func cosineSimilarity(a, b []float32) float64 {
 
 // Search 搜索知识库（Eino MultiQuery → 向量检索 → 重排 → 后处理）。
 func (r *Retriever) Search(ctx context.Context, req *SearchRequest) ([]*RetrievalResult, error) {
+	results, _, err := r.SearchWithTrace(ctx, req)
+	return results, err
+}
+
+func (r *Retriever) SearchWithTrace(ctx context.Context, req *SearchRequest) ([]*RetrievalResult, *RetrievalSnapshot, error) {
 	if req == nil {
-		return nil, fmt.Errorf("请求不能为空")
+		return nil, nil, fmt.Errorf("请求不能为空")
 	}
 	q := strings.TrimSpace(req.Query)
 	if q == "" {
-		return nil, fmt.Errorf("查询不能为空")
+		return nil, nil, fmt.Errorf("查询不能为空")
+	}
+	req, trace, err := r.resolveSearchRequest(ctx, req)
+	if err != nil {
+		return nil, nil, err
 	}
 	opts := r.einoRetrieverOptions(req)
 	docs, err := r.activeEinoRetriever().Retrieve(ctx, q, opts...)
 	if err != nil {
-		return nil, err
+		return nil, trace, err
 	}
-	return documentsToRetrievalResults(docs)
+	results, err := documentsToRetrievalResults(docs)
+	if len(results) > 0 {
+		trace.Status = "matched"
+	}
+	return results, trace, err
 }
 
 func (r *Retriever) einoRetrieverOptions(req *SearchRequest) []retriever.Option {
@@ -170,7 +185,8 @@ func (r *Retriever) AsEinoRetriever() retriever.Retriever {
 	return r.activeEinoRetriever()
 }
 
-// vectorSearch 纯向量检索：余弦相似度排序，按相似度阈值与 TopK 截断（无 BM25、无混合分、无邻块扩展）。
+// vectorSearch retains its internal name for compatibility, but merges lexical
+// candidates before final ranking. Similarity remains the unmodified cosine value.
 func (r *Retriever) vectorSearch(ctx context.Context, req *SearchRequest) ([]*RetrievalResult, error) {
 	if req.Query == "" {
 		return nil, fmt.Errorf("查询不能为空")
@@ -218,64 +234,45 @@ func (r *Retriever) vectorSearch(ctx context.Context, req *SearchRequest) ([]*Re
 	// The Eino adapter has already applied the capped prefetch budget. Do not
 	// multiply it again here or let a raw configuration value bypass that cap.
 	sqlStr, args := knowledgeVectorSelectSQL(vecText, req.RiskType, subIdxFilter, expectedModel, queryDim, topK)
+	var aliases map[string][]string
+	if r.config != nil {
+		aliases = r.config.Aliases
+	}
+	groups := knowledgeQueryGroups(req.Query, aliases)
+	sqlStr, args = knowledgeQueryExclusions(sqlStr, args, groups)
 
-	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
+	candidates, err := r.readKnowledgeCandidates(ctx, sqlStr, args)
 	if err != nil {
-		return nil, fmt.Errorf("pgvector 查询失败: %w", err)
+		return nil, fmt.Errorf("vector candidates: %w", err)
 	}
-	defer rows.Close()
-
-	type candidate struct {
-		chunk      *KnowledgeChunk
-		item       *KnowledgeItem
-		similarity float64
-	}
-
-	candidates := make([]candidate, 0)
-	for rows.Next() {
-		var chunkID, itemID, chunkText, rowModel, category, title string
-		var chunkIndex, rowDim int
-		var similarity float64
-		if err := rows.Scan(&chunkID, &itemID, &chunkIndex, &chunkText, &rowModel, &rowDim, &category, &title, &similarity); err != nil {
-			return nil, fmt.Errorf("读取 pgvector 结果失败: %w", err)
+	lexSQL, lexArgs := knowledgeLexicalSQL(sqlStr, args, groups, max(40, topK))
+	if lexSQL != "" {
+		lexical, lexErr := r.readKnowledgeCandidates(ctx, lexSQL, lexArgs)
+		if lexErr != nil {
+			return nil, fmt.Errorf("keyword candidates: %w", lexErr)
 		}
-		candidates = append(candidates, candidate{
-			chunk: &KnowledgeChunk{
-				ID:         chunkID,
-				ItemID:     itemID,
-				ChunkIndex: chunkIndex,
-				ChunkText:  chunkText,
-			},
-			item: &KnowledgeItem{
-				ID:       itemID,
-				Category: category,
-				Title:    title,
-			},
-			similarity: similarity,
-		})
+		candidates = append(candidates, lexical...)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("读取 pgvector 结果失败: %w", err)
-	}
-
-	filtered := make([]candidate, 0, len(candidates))
+	results := make([]*RetrievalResult, 0, len(candidates))
+	seen := map[string]bool{}
 	for _, c := range candidates {
-		if c.similarity >= threshold {
-			filtered = append(filtered, c)
+		if seen[c.Chunk.ID] {
+			continue
+		}
+		seen[c.Chunk.ID] = true
+		if score, ok := knowledgeHybridScore(req.Query, groups, c, threshold); ok {
+			c.Score = score
+			results = append(results, c)
 		}
 	}
-	if len(filtered) > topK {
-		filtered = filtered[:topK]
-	}
-
-	results := make([]*RetrievalResult, len(filtered))
-	for i, c := range filtered {
-		results[i] = &RetrievalResult{
-			Chunk:      c.chunk,
-			Item:       c.item,
-			Similarity: c.similarity,
-			Score:      c.similarity,
+	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].Score == results[j].Score {
+			return results[i].Chunk.ID < results[j].Chunk.ID
 		}
+		return results[i].Score > results[j].Score
+	})
+	if len(results) > topK {
+		results = results[:topK]
 	}
 	return results, nil
 }
@@ -287,7 +284,7 @@ func knowledgeVectorSelectSQL(vecText, riskType, subIndexFilter, expectedModel s
        1 - (e.embedding <=> $1::vector) AS similarity
 FROM knowledge_embeddings e
 JOIN knowledge_base_items i ON e.item_id = i.id
-WHERE 1=1`
+WHERE regexp_replace(e.chunk_text, '(?m)^ {0,3}#{1,6}[\t ]+[^\r\n]*(\r?\n|$)', '', 'g') ~ '[^[:space:]]'`
 	args := []interface{}{vecText}
 	appendFilter := func(clause string, value interface{}) {
 		args = append(args, value)
@@ -295,6 +292,9 @@ WHERE 1=1`
 	}
 	if riskType = strings.TrimSpace(riskType); riskType != "" {
 		appendFilter(` AND LOWER(TRIM(i.category)) = LOWER($%d::text)`, riskType)
+		if pattern := knowledgeExcludedSectionPattern(riskType); pattern != "" {
+			appendFilter(` AND e.chunk_text !~* $%d::text`, pattern)
+		}
 	}
 	if tag := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(subIndexFilter), " ", "")); tag != "" {
 		appendFilter(` AND (TRIM(COALESCE(e.sub_indexes,'')) = '' OR POSITION(',' || $%d::text || ',' IN ',' || LOWER(REPLACE(e.sub_indexes,' ','')) || ',') > 0)`, tag)
@@ -312,6 +312,7 @@ WHERE 1=1`
 // RetrievalConfigFromYAML maps API/YAML retrieval settings into the knowledge package.
 func RetrievalConfigFromYAML(r config.RetrievalConfig) *RetrievalConfig {
 	return &RetrievalConfig{
+		Aliases:             r.Aliases,
 		TopK:                r.TopK,
 		SimilarityThreshold: r.SimilarityThreshold,
 		SubIndexFilter:      r.SubIndexFilter,

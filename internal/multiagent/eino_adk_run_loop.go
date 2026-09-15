@@ -306,6 +306,9 @@ func runEinoADKAgentLoop(ctx context.Context, args *einoADKRunLoopArgs, baseMsgs
 		if ev == nil {
 			continue
 		}
+		if ev.Action != nil && ev.Action.Interrupted != nil {
+			session.postToolReview.interrupted = true
+		}
 		// Summarization uses action-only events, including failed attempts.
 		// Account for their usage without exposing internal summaries as replies.
 		if drain.Usage().ObserveSummaryAction(ev.Action) {

@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -124,7 +125,7 @@ func (idx *Indexer) RecompileIndexChain(ctx context.Context) error {
 	return nil
 }
 
-// IndexItem 索引单个知识项：先清空旧向量，再走 Compose 链（分块、嵌入、写入）。
+// IndexItem builds new chunks before atomically replacing the old item vectors.
 func (idx *Indexer) IndexItem(ctx context.Context, itemID string) error {
 	if idx.indexChain == nil {
 		return fmt.Errorf("索引链未初始化")
@@ -139,11 +140,7 @@ func (idx *Indexer) IndexItem(ctx context.Context, itemID string) error {
 		return fmt.Errorf("获取知识项失败：%w", err)
 	}
 
-	if _, err := idx.db.Exec("DELETE FROM knowledge_embeddings WHERE item_id = $1", itemID); err != nil {
-		return fmt.Errorf("删除旧向量失败：%w", err)
-	}
-
-	body := knowledgeIndexBody(content, category, title)
+	body := strings.TrimSpace(content)
 	if idx.indexingCfg != nil && idx.indexingCfg.PreferSourceFile && strings.TrimSpace(filePath) != "" && idx.fileLoader != nil {
 		docs, lerr := idx.fileLoader.Load(ctx, document.Source{URI: strings.TrimSpace(filePath)})
 		if lerr == nil && len(docs) > 0 {
@@ -168,13 +165,17 @@ func (idx *Indexer) IndexItem(ctx context.Context, itemID string) error {
 		}
 	}
 
+	if body == "" {
+		return fmt.Errorf("知识项正文为空，不能以标题代替正文建立索引")
+	}
 	root := &schema.Document{
 		ID:      itemID,
 		Content: body,
 		MetaData: map[string]any{
-			metaKBCategory: category,
-			metaKBTitle:    title,
-			metaKBItemID:   itemID,
+			metaKBCategory:   category,
+			metaKBTitle:      title,
+			metaKBItemID:     itemID,
+			metaKBSourceHash: knowledgeSourceHash(content, category, title),
 		},
 	}
 
@@ -201,6 +202,12 @@ func (idx *Indexer) IndexItem(ctx context.Context, itemID string) error {
 	idx.rebuildLastChunks = len(ids)
 	idx.rebuildMu.Unlock()
 	return nil
+}
+
+const metaKBSourceHash = "kb_source_hash"
+
+func knowledgeSourceHash(content, category, title string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(category+"\x00"+title+"\x00"+content)))
 }
 
 // knowledgeIndexBody keeps even a deliberately empty Markdown item visible in

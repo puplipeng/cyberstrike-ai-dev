@@ -20,7 +20,7 @@ const (
 	DefaultMaxResults      = 100
 	DefaultLookbackDays    = 365
 	MaxLookbackDays        = 3650
-	MaxRules               = 40
+	MaxRules               = 100
 	MaxKeywords            = 6
 	maxKeywordBytes        = 200
 	maxRuleNameBytes       = 100

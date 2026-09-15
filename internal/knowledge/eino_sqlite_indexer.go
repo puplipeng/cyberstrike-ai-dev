@@ -41,7 +41,7 @@ func (s *SQLiteIndexer) Store(ctx context.Context, docs []*schema.Document, opts
 		return nil, fmt.Errorf("sqlite indexer: embedding is required")
 	}
 	if len(docs) == 0 {
-		return nil, nil
+		return nil, fmt.Errorf("sqlite indexer: no body chunks; previous index retained")
 	}
 
 	ctx = callbacks.EnsureRunInfo(ctx, s.GetType(), components.ComponentOfIndexer)
@@ -57,9 +57,19 @@ func (s *SQLiteIndexer) Store(ctx context.Context, docs []*schema.Document, opts
 	subIdxStr := strings.Join(options.SubIndexes, ",")
 
 	texts := make([]string, len(docs))
+	itemID := ""
 	for i, d := range docs {
 		if d == nil {
 			return nil, fmt.Errorf("sqlite indexer: nil document at %d", i)
+		}
+		id, metaErr := RequireMetaString(d.MetaData, metaKBItemID)
+		if metaErr != nil {
+			return nil, metaErr
+		}
+		if i == 0 {
+			itemID = id
+		} else if id != itemID {
+			return nil, fmt.Errorf("sqlite indexer: mixed knowledge items")
 		}
 		cat := MetaLookupString(d.MetaData, metaKBCategory)
 		title := MetaLookupString(d.MetaData, metaKBTitle)
@@ -98,6 +108,23 @@ func (s *SQLiteIndexer) Store(ctx context.Context, docs []*schema.Document, opts
 		return nil, fmt.Errorf("sqlite indexer: begin tx: %w", err)
 	}
 	defer tx.Rollback()
+	// Serialize replacements for the same item, and fail if it was deleted while embedding.
+	var lockedID string
+	if err = tx.QueryRowContext(ctx, "SELECT id FROM knowledge_base_items WHERE id = $1 FOR UPDATE", itemID).Scan(&lockedID); err != nil {
+		return nil, fmt.Errorf("sqlite indexer: lock item: %w", err)
+	}
+	if expected := MetaLookupString(docs[0].MetaData, metaKBSourceHash); expected != "" {
+		var content, category, title string
+		if err = tx.QueryRowContext(ctx, "SELECT content,category,title FROM knowledge_base_items WHERE id=$1", itemID).Scan(&content, &category, &title); err != nil {
+			return nil, err
+		}
+		if knowledgeSourceHash(content, category, title) != expected {
+			return nil, fmt.Errorf("knowledge item changed during indexing; retry required, previous index retained")
+		}
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM knowledge_embeddings WHERE item_id = $1", itemID); err != nil {
+		return nil, fmt.Errorf("sqlite indexer: replace item: %w", err)
+	}
 
 	ids = make([]string, 0, len(docs))
 	for i, d := range docs {

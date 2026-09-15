@@ -81,14 +81,14 @@ func RegisterKnowledgeTool(
 	// 注册第二个工具：搜索知识库（保持原有功能）
 	searchTool := mcp.Tool{
 		Name:             builtin.ToolSearchKnowledgeBase,
-		Description:      "在知识库中搜索相关的安全知识。当你需要了解特定漏洞类型、攻击技术、检测方法等安全知识时，可以使用此工具进行检索。工具基于向量嵌入与余弦相似度检索（与 Eino retriever 语义一致）。建议：在搜索前可以先调用 " + builtin.ToolListKnowledgeRiskTypes + " 工具获取可用的风险类型，然后使用正确的 risk_type 参数进行精确搜索，这样可以大幅减少检索时间。",
-		ShortDescription: "搜索知识库中的安全知识（向量语义检索）",
+		Description:      "在知识库中搜索相关的安全知识。当你需要了解特定漏洞类型、攻击技术、检测方法等安全知识时，可以使用此工具进行检索。明确的框架名称（如 HZero）会自动匹配已存在的专属知识分类，再进行向量检索。不要凭空填写 H1-PoC 等不相关分类；不确定时省略 risk_type 或先获取分类列表。建议：在搜索前可以先调用 " + builtin.ToolListKnowledgeRiskTypes + " 工具获取可用的风险类型，然后使用正确的 risk_type 参数进行精确搜索，这样可以大幅减少检索时间。",
+		ShortDescription: "搜索知识库中的安全知识（关键词与向量混合检索）",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"query": map[string]interface{}{
 					"type":        "string",
-					"description": "搜索查询内容，描述你想要了解的安全知识主题",
+					"description": "搜索查询内容。请保留当前已经识别的框架/产品名称（如 HZero）和本次问题主题，不要只写通用的登录、token、漏洞等词。",
 				},
 				"risk_type": map[string]interface{}{
 					"type":        "string",
@@ -129,14 +129,18 @@ func RegisterKnowledgeTool(
 			RiskType: riskType,
 		}
 
-		results, err := retriever.Search(ctx, searchReq)
+		results, snapshot, err := retriever.SearchWithTrace(ctx, searchReq)
 		if err != nil {
 			logger.Error("知识库检索失败", zap.Error(err))
+			if snapshot == nil {
+				snapshot = &RetrievalSnapshot{Version: 1, Query: query, RequestedRiskType: riskType, EffectiveRiskType: riskType}
+			}
+			snapshot.Status = "error"
 			return &mcp.ToolResult{
 				Content: []mcp.Content{
 					{
 						Type: "text",
-						Text: fmt.Sprintf("检索失败: %v", err),
+						Text: appendRetrievalMetadata(fmt.Sprintf("检索失败: %v", err), snapshot),
 					},
 				},
 				IsError: true,
@@ -148,7 +152,7 @@ func RegisterKnowledgeTool(
 				Content: []mcp.Content{
 					{
 						Type: "text",
-						Text: fmt.Sprintf("未找到与查询 '%s' 相关的知识。建议：\n1. 尝试使用不同的关键词\n2. 检查风险类型是否正确\n3. 确认知识库中是否包含相关内容", query),
+						Text: appendRetrievalMetadata(retrievalRoutingHint(snapshot)+fmt.Sprintf("未找到与查询 '%s' 相关的知识。建议：\n1. 尝试使用不同的关键词\n2. 检查风险类型是否正确\n3. 确认知识库中是否包含相关内容", query), snapshot),
 					},
 				},
 			}, nil
@@ -157,16 +161,13 @@ func RegisterKnowledgeTool(
 		// 格式化结果
 		var resultText strings.Builder
 
-		// 按余弦相似度（Score）降序
-		sort.Slice(results, func(i, j int) bool {
-			return results[i].Score > results[j].Score
-		})
+		// Preserve the final hybrid/reranked order; raw vector similarity is
+		// evidence, not a replacement for the pipeline's ranking.
 
 		// 按文档分组结果，以便更好地展示上下文
 		type itemGroup struct {
-			itemID   string
-			results  []*RetrievalResult
-			maxScore float64 // 该文档块的最高相似度
+			itemID  string
+			results []*RetrievalResult
 		}
 		itemGroups := make([]*itemGroup, 0)
 		itemMap := make(map[string]*itemGroup)
@@ -176,40 +177,33 @@ func RegisterKnowledgeTool(
 			group, exists := itemMap[itemID]
 			if !exists {
 				group = &itemGroup{
-					itemID:   itemID,
-					results:  make([]*RetrievalResult, 0),
-					maxScore: result.Score,
+					itemID:  itemID,
+					results: make([]*RetrievalResult, 0),
 				}
 				itemMap[itemID] = group
 				itemGroups = append(itemGroups, group)
 			}
 			group.results = append(group.results, result)
-			if result.Score > group.maxScore {
-				group.maxScore = result.Score
-			}
 		}
 
-		// 按文档内最高相似度排序
-		sort.Slice(itemGroups, func(i, j int) bool {
-			return itemGroups[i].maxScore > itemGroups[j].maxScore
-		})
+		// Groups stay in first-appearance order from the retrieval pipeline.
 
 		// 收集检索到的知识项ID（用于日志）
 		retrievedItemIDs := make([]string, 0, len(itemGroups))
 
+		resultText.WriteString(retrievalRoutingHint(snapshot))
+		resultText.WriteString("检索方式：标题/关键词与向量混合召回。相似度表示原始向量分数，不代表最终排序或事实置信度。\n\n")
 		resultText.WriteString(fmt.Sprintf("找到 %d 条相关知识片段：\n\n", len(results)))
+		writeChunk := func(result *RetrievalResult) {
+			start := resultText.Len()
+			resultText.WriteString(result.Chunk.ChunkText)
+			snapshot.Matches = append(snapshot.Matches, RetrievalMatch{ItemID: result.Item.ID, Title: result.Item.Title, Category: result.Item.Category, ChunkID: result.Chunk.ID, ChunkIndex: result.Chunk.ChunkIndex, Similarity: result.Similarity, Score: result.Score, ContentStart: start, ContentEnd: resultText.Len()})
+		}
 
 		resultIndex := 1
 		for _, group := range itemGroups {
 			itemResults := group.results
 			mainResult := itemResults[0]
-			maxScore := mainResult.Score
-			for _, result := range itemResults {
-				if result.Score > maxScore {
-					maxScore = result.Score
-					mainResult = result
-				}
-			}
 
 			// 按chunk_index排序，保证阅读的逻辑顺序（文档的原始顺序）
 			sort.Slice(itemResults, func(i, j int) bool {
@@ -223,7 +217,9 @@ func RegisterKnowledgeTool(
 			// 按逻辑顺序显示所有chunk（包括主结果和扩展的chunk）
 			if len(itemResults) == 1 {
 				// 只有一个chunk，直接显示
-				resultText.WriteString(fmt.Sprintf("内容片段:\n%s\n", mainResult.Chunk.ChunkText))
+				resultText.WriteString("内容片段:\n")
+				writeChunk(mainResult)
+				resultText.WriteString("\n")
 			} else {
 				// 多个chunk，按逻辑顺序显示
 				resultText.WriteString("内容片段（按文档顺序）:\n")
@@ -233,7 +229,9 @@ func RegisterKnowledgeTool(
 					if result.Chunk.ID == mainResult.Chunk.ID {
 						marker = " [主匹配]"
 					}
-					resultText.WriteString(fmt.Sprintf("  [片段 %d%s]\n%s\n", i+1, marker, result.Chunk.ChunkText))
+					resultText.WriteString(fmt.Sprintf("  [片段 %d%s]\n", i+1, marker))
+					writeChunk(result)
+					resultText.WriteString("\n")
 				}
 			}
 			resultText.WriteString("\n")
@@ -246,14 +244,7 @@ func RegisterKnowledgeTool(
 
 		// 在结果末尾添加元数据（JSON格式，用于提取知识项ID）
 		// 使用特殊标记，避免影响AI阅读结果
-		if len(retrievedItemIDs) > 0 {
-			metadataJSON, _ := json.Marshal(map[string]interface{}{
-				"_metadata": map[string]interface{}{
-					"retrievedItemIDs": retrievedItemIDs,
-				},
-			})
-			resultText.WriteString(fmt.Sprintf("\n<!-- METADATA: %s -->", string(metadataJSON)))
-		}
+		snapshot.RetrievedItemIDs = retrievedItemIDs
 
 		// 记录检索日志（异步，不阻塞）
 		// 注意：这里没有conversationID和messageID，需要在Agent层面记录
@@ -263,7 +254,7 @@ func RegisterKnowledgeTool(
 			Content: []mcp.Content{
 				{
 					Type: "text",
-					Text: resultText.String(),
+					Text: appendRetrievalMetadata(resultText.String(), snapshot),
 				},
 			},
 		}, nil

@@ -790,6 +790,9 @@ func (db *DB) initTables() error {
 	if err := db.migrateAssetsTable(); err != nil {
 		return fmt.Errorf("迁移assets表失败: %w", err)
 	}
+	if err := db.initAssetFrameworkSchema(); err != nil {
+		return fmt.Errorf("初始化资产框架标记失败: %w", err)
+	}
 
 	if _, err := db.Exec(createBatchTaskQueuesTable); err != nil {
 		return fmt.Errorf("创建batch_task_queues表失败: %w", err)

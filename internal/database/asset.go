@@ -247,7 +247,7 @@ func validateAsset(a *Asset) error {
 	if !oneOfAssetValue(a.Criticality, "", "critical", "high", "medium", "low") {
 		return assetValidationErrorf("重要性必须为 critical、high、medium 或 low")
 	}
-	if len(a.Tags) > 30 {
+	if len(a.Tags) > 40 || assetManualTagCount(a.Tags) > 30 {
 		return assetValidationErrorf("标签不能超过 30 个")
 	}
 	for _, tag := range a.Tags {

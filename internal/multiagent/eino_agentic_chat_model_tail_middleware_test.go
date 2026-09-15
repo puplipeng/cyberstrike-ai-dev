@@ -106,8 +106,8 @@ func TestAppendEinoAgenticChatModelTailMiddlewares(t *testing.T) {
 		phase: "agentic",
 		trace: holder,
 	})
-	// system + continuation + reconciler + orphan_pruner + trace
-	if len(handlers) != 5 {
-		t.Fatalf("handlers = %d, want system + continuation + reconciler + orphan_pruner + trace", len(handlers))
+	// post-tool analysis + system + continuation + reconciler + orphan_pruner + trace
+	if len(handlers) != 6 {
+		t.Fatalf("handlers = %d, want analysis + system + continuation + reconciler + orphan_pruner + trace", len(handlers))
 	}
 }

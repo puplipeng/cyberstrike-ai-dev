@@ -1,0 +1,25 @@
+name: asset_fingerprint_batch
+command: python3
+args:
+  - scripts/asset_inventory/fingerprint.py
+enabled: true
+short_description: 已入库资产的受限 Web 指纹批次采集与回写
+description: |
+  对预先生成的本地资产快照执行指定批次的只读 Web 指纹采集。
+  不接受任意 URL，不登录，不验证漏洞，不发送凭据，不跟随外部域名或内网地址。
+  每资产最多 4 个 GET；保存进度并回写指纹状态。重复执行同批只续跑未完成部分。
+  仅使用管理员准备好的 job ID 和整数 batch；不创建其他文件或探测任务。
+required_python_modules: [yaml]
+parameters:
+  - name: job
+    type: string
+    required: true
+    flag: --job
+    format: flag
+    description: 管理员预先准备的快照任务 ID
+  - name: batch
+    type: int
+    required: true
+    flag: --batch
+    format: flag
+    description: 批次编号，从 0 开始；必须在快照范围内

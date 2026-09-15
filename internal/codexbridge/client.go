@@ -125,13 +125,9 @@ var disabledFeatures = []string{"shell_tool", "unified_exec", "code_mode", "code
 // Start uses only the server administrator's executable/environment, never HTTP
 // input. Codex retains ownership of its login credentials; auth.json is not read.
 func Start(ctx context.Context) (*Client, error) {
-	bin := strings.TrimSpace(os.Getenv("CYBERSTRIKE_CODEX_BIN"))
-	if bin == "" {
-		var err error
-		bin, err = exec.LookPath("codex")
-		if err != nil {
-			return nil, errors.New("未找到 Codex CLI；请安装并执行 codex login")
-		}
+	bin, err := resolveCodexExecutable()
+	if err != nil {
+		return nil, err
 	}
 	cwd := os.Getenv("CYBERSTRIKE_CODEX_WORKDIR")
 	if cwd == "" {
@@ -141,7 +137,7 @@ func Start(ctx context.Context) (*Client, error) {
 		}
 		cwd = filepath.Join(filepath.Dir(exe), ".codex-bridge")
 	}
-	cwd, err := filepath.Abs(cwd)
+	cwd, err = filepath.Abs(cwd)
 	if err != nil {
 		return nil, err
 	}

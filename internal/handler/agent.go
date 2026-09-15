@@ -21,6 +21,7 @@ import (
 	"cyberstrike-ai/internal/authctx"
 	"cyberstrike-ai/internal/config"
 	"cyberstrike-ai/internal/database"
+	"cyberstrike-ai/internal/knowledge"
 	"cyberstrike-ai/internal/mcp/builtin"
 	"cyberstrike-ai/internal/multiagent"
 	"cyberstrike-ai/internal/openai"
@@ -1316,12 +1317,26 @@ func (h *AgentHandler) createProgressCallback(runCtx context.Context, cancelRun 
 						}
 					}
 
-					// 记录检索日志（异步，不阻塞）
-					go func() {
-						if err := h.knowledgeManager.LogRetrieval(conversationID, assistantMessageID, query, riskType, retrievedItems); err != nil {
+					// Snapshot metadata records the actual returned chunks, not a later document preview.
+					resultText, _ := dataMap["result"].(string)
+					snapshot := knowledge.ParseRetrievalSnapshot(resultText)
+					if snapshot != nil {
+						query, riskType, retrievedItems = snapshot.Query, snapshot.EffectiveRiskType, snapshot.RetrievedItemIDs
+					}
+					// Capture message identifiers now; the conversation may advance before the goroutine runs.
+					go func(convID, msgID, q, rt string, ids []string, trace *knowledge.RetrievalSnapshot) {
+						var err error
+						if writer, ok := h.knowledgeManager.(interface {
+							LogRetrievalSnapshot(string, string, *knowledge.RetrievalSnapshot) error
+						}); ok && trace != nil {
+							err = writer.LogRetrievalSnapshot(convID, msgID, trace)
+						} else {
+							err = h.knowledgeManager.LogRetrieval(convID, msgID, q, rt, ids)
+						}
+						if err != nil {
 							h.logger.Warn("记录知识检索日志失败", zap.Error(err))
 						}
-					}()
+					}(conversationID, assistantMessageID, query, riskType, retrievedItems, snapshot)
 
 					// 添加知识检索事件到processDetails
 					if assistantMessageID != "" {

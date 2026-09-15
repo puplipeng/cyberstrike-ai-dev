@@ -122,7 +122,8 @@ func dedupeByNormalizedContent(docs []*schema.Document) []*schema.Document {
 	return out
 }
 
-// truncateDocumentsByBudget 按检索顺序整段保留文档，直至字符数或 token 数（任一启用）超限则停止。
+// truncateDocumentsByBudget preserves whole chunks in ranking order, skipping
+// oversized candidates so later fitting chunks can still use the remaining budget.
 func truncateDocumentsByBudget(docs []*schema.Document, maxRunes, maxTokens int, tokenModel string) ([]*schema.Document, error) {
 	if len(docs) == 0 {
 		return docs, nil
@@ -143,7 +144,7 @@ func truncateDocumentsByBudget(docs []*schema.Document, maxRunes, maxTokens int,
 		}
 		runes := utf8.RuneCountInString(d.Content)
 		if !unlimitedChars && runes > remRunes {
-			break
+			continue
 		}
 		var tok int
 		var err error
@@ -153,7 +154,7 @@ func truncateDocumentsByBudget(docs []*schema.Document, maxRunes, maxTokens int,
 				return nil, fmt.Errorf("token count: %w", err)
 			}
 			if tok > remTok {
-				break
+				continue
 			}
 		}
 		out = append(out, d)

@@ -272,11 +272,11 @@ func (m *Manager) GetItemsWithOptions(category string, limit, offset int, includ
 	query += " ORDER BY category, title"
 
 	if limit > 0 {
-		query += " LIMIT $2::bigint"
 		args = append(args, limit)
+		query += fmt.Sprintf(" LIMIT $%d::bigint", len(args))
 		if offset > 0 {
-			query += " OFFSET $3::bigint"
 			args = append(args, offset)
+			query += fmt.Sprintf(" OFFSET $%d::bigint", len(args))
 		}
 	}
 
@@ -473,11 +473,11 @@ func (m *Manager) GetItemsSummary(category string, limit, offset int) ([]*Knowle
 	query += " ORDER BY category, title"
 
 	if limit > 0 {
-		query += " LIMIT $2::bigint"
 		args = append(args, limit)
+		query += fmt.Sprintf(" LIMIT $%d::bigint", len(args))
 		if offset > 0 {
-			query += " OFFSET $3::bigint"
 			args = append(args, offset)
+			query += fmt.Sprintf(" OFFSET $%d::bigint", len(args))
 		}
 	}
 
@@ -681,11 +681,7 @@ func (m *Manager) UpdateItem(id, category, title, content string) (*KnowledgeIte
 		return nil, fmt.Errorf("更新知识项失败: %w", err)
 	}
 
-	// 删除旧的向量嵌入（需要重新索引）
-	_, err = m.db.Exec("DELETE FROM knowledge_embeddings WHERE item_id = $1", id)
-	if err != nil {
-		m.logger.Warn("删除旧向量嵌入失败", zap.Error(err))
-	}
+	// IndexItem replaces vectors transactionally after embedding succeeds.
 
 	return m.GetItem(id)
 }
@@ -748,6 +744,21 @@ func (m *Manager) LogRetrieval(conversationID, messageID, query, riskType string
 		"INSERT INTO knowledge_retrieval_logs (id, conversation_id, message_id, query, risk_type, retrieved_items, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
 		id, conversationID, messageID, query, riskType, string(itemsJSON), time.Now(),
 	)
+	return err
+}
+
+// LogRetrievalSnapshot stores the exact returned chunks in the existing JSON
+// column. No schema change or reindex is needed; old ID arrays are still supported.
+func (m *Manager) LogRetrievalSnapshot(conversationID, messageID string, snapshot *RetrievalSnapshot) error {
+	if snapshot == nil {
+		return fmt.Errorf("retrieval snapshot is required")
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	_, err = m.db.Exec("INSERT INTO knowledge_retrieval_logs (id, conversation_id, message_id, query, risk_type, retrieved_items, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+		uuid.New().String(), conversationID, messageID, snapshot.Query, snapshot.EffectiveRiskType, string(raw), time.Now().UTC().Format(time.RFC3339Nano))
 	return err
 }
 
@@ -862,7 +873,7 @@ func (m *Manager) GetRetrievalLogs(conversationID, messageID string, limit int) 
 
 		// 解析检索项
 		if itemsJSON.Valid {
-			json.Unmarshal([]byte(itemsJSON.String), &log.RetrievedItems)
+			decodeRetrievalHistory(itemsJSON.String, log)
 		}
 
 		logs = append(logs, log)

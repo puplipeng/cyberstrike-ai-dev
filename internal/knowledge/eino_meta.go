@@ -27,15 +27,10 @@ func FormatEmbeddingInput(category, title, chunkText string) string {
 	return fmt.Sprintf("[风险类型：%s] [标题：%s]\n%s", category, title, chunkText)
 }
 
-// FormatQueryEmbeddingText builds the string embedded at query time so it matches
-// [FormatEmbeddingInput] for the same risk category (title left empty for queries).
+// A category constrains scope, not semantic meaning. Repeating category metadata
+// in the query artificially made unrelated chunks in that folder score highly.
 func FormatQueryEmbeddingText(riskType, query string) string {
-	q := strings.TrimSpace(query)
-	rt := strings.TrimSpace(riskType)
-	if rt != "" {
-		return FormatEmbeddingInput(rt, "", q)
-	}
-	return q
+	return strings.TrimSpace(query)
 }
 
 // MetaLookupString returns metadata string value or "" if absent.

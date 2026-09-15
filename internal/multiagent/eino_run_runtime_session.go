@@ -43,6 +43,7 @@ type einoRunRuntimeSession struct {
 	unregisterAgentCancel       func()
 	unregisterTurnLoopInterrupt func()
 	nativeCancelCause           atomic.Value
+	postToolReview              postToolReviewState
 
 	transientRetry      *einoTransientRunRetryHandler
 	runRecoveryHandler  *einoRunRecoveryHandler
@@ -115,6 +116,9 @@ func (s *einoRunRuntimeSession) HandleIteratorEnd() (completed bool, result *Run
 	if ctxErr := s.ctx.Err(); ctxErr != nil {
 		result, err = s.HandleIteratorContextError(ctxErr)
 		return false, result, err
+	}
+	if s.tryPostToolReview() {
+		return false, nil, nil
 	}
 	if s.completionHandler != nil {
 		s.completionHandler.Complete()

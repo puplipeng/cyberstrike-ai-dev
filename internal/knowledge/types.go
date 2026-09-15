@@ -80,18 +80,19 @@ type RetrievalResult struct {
 	Chunk      *KnowledgeChunk `json:"chunk"`
 	Item       *KnowledgeItem  `json:"item"`
 	Similarity float64         `json:"similarity"` // 相似度分数
-	Score      float64         `json:"score"`      // 与 Similarity 相同：余弦相似度
+	Score      float64         `json:"score"`      // 最终排序分数，不等同于向量相似度
 }
 
 // RetrievalLog 检索日志
 type RetrievalLog struct {
-	ID             string    `json:"id"`
-	ConversationID string    `json:"conversationId,omitempty"`
-	MessageID      string    `json:"messageId,omitempty"`
-	Query          string    `json:"query"`
-	RiskType       string    `json:"riskType,omitempty"`
-	RetrievedItems []string  `json:"retrievedItems"` // 检索到的知识项 ID 列表
-	CreatedAt      time.Time `json:"createdAt"`
+	Snapshot       *RetrievalSnapshot `json:"snapshot,omitempty"`
+	ID             string             `json:"id"`
+	ConversationID string             `json:"conversationId,omitempty"`
+	MessageID      string             `json:"messageId,omitempty"`
+	Query          string             `json:"query"`
+	RiskType       string             `json:"riskType,omitempty"`
+	RetrievedItems []string           `json:"retrievedItems"` // 检索到的知识项 ID 列表
+	CreatedAt      time.Time          `json:"createdAt"`
 }
 
 // MarshalJSON 自定义 JSON 序列化，确保时间格式正确
@@ -119,5 +120,5 @@ type SearchRequest struct {
 	RiskType       string  `json:"riskType,omitempty"`       // 可选：指定风险类型
 	SubIndexFilter string  `json:"subIndexFilter,omitempty"` // 可选：仅保留 sub_indexes 含该标签的行（含未打标旧数据）
 	TopK           int     `json:"topK,omitempty"`           // 返回 Top-K 结果，默认 5
-	Threshold      float64 `json:"threshold,omitempty"`      // 相似度阈值，默认 0.7
+	Threshold      float64 `json:"threshold,omitempty"`      // 向量通道阈值，默认 0.7；标题/关键词独立召回
 }

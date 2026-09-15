@@ -19,6 +19,34 @@ function functionSource(name, nextName) {
 
 const externalURL = vm.runInNewContext(`(${functionSource('assetExternalURL', 'assetExternalLinkMarkup')})`, { URL });
 
+test('active fingerprint statuses and products are visible with a constrained filter', () => {
+    const render=vm.runInNewContext(`(${functionSource('assetFingerprintMarkup','setAssetFingerprintFilter')})`,{escapeHtml:s=>s,assetEscapeAttr:s=>s});
+    const output=render({tags:['指纹状态:未命中','指纹:active/Next.js','指纹:active/<script>','优先级:P1']});
+    assert.ok(output.includes('指纹状态:未命中'));assert.ok(output.includes('技术:Next.js'));assert.ok(!output.includes('<script>'));
+    let loaded=0;const input={value:''};
+    const filter=vm.runInNewContext(`(${functionSource('setAssetFingerprintFilter','assetFrameworkMarkup')})`,{document:{getElementById:()=>input},clearAssetSelection:()=>{},syncAssetPriorityButtons:()=>{},loadAssets:()=>loaded++});
+    filter('指纹状态:无法访问');assert.equal(loaded,1);assert.equal(input.value,'指纹状态:无法访问');filter('untrusted');assert.equal(loaded,1);
+});
+
+test('framework badges distinguish historical and suspected evidence without inventing vulnerabilities', () => {
+    const render = vm.runInNewContext(`(${functionSource('assetFrameworkMarkup', 'setAssetFrameworkFilter')})`, {escapeHtml:s=>s,assetEscapeAttr:s=>s});
+    const result=render({tags:['优先级:P1','框架:HZero:历史报告','框架:Casdoor:疑似','关联:Casdoor:历史报告','框架:HZero:evil']} );
+    assert.ok(result.includes('框架:HZero:历史报告'));
+    assert.ok(result.includes('框架:Casdoor:疑似'));
+    assert.ok(result.includes('关联:Casdoor:历史报告'));
+    assert.ok(!result.includes('evil'));
+    assert.ok(!result.includes('优先级:P1'));
+});
+
+test('framework badge applies server tag filter and clears old selection', () => {
+    const input={value:''};let cleared=0,page=0,synced=0;
+    const filter=vm.runInNewContext(`(${functionSource('setAssetFrameworkFilter','assetPriorityPresentation')})`,{
+        document:{getElementById:()=>input},clearAssetSelection:()=>cleared++,syncAssetPriorityButtons:()=>synced++,loadAssets:p=>page=p
+    });
+    filter('框架:HZero:历史报告');assert.equal(input.value,'框架:HZero:历史报告');assert.equal(cleared,1);assert.equal(page,1);assert.equal(synced,1);
+    filter('untrusted');assert.equal(cleared,1);
+});
+
 test('assetExternalURL preserves safe absolute HTTP URLs', () => {
     assert.equal(
         externalURL({ host: 'https://Example.COM/a/b?x=1#result', protocol: 'ssh', port: 22 }),
@@ -167,6 +195,6 @@ test('asset list and detail keep their existing behavior and add one-click exter
 test('asset external-link translations and cache busting are wired', () => {
     assert.equal(zh.assets.openExternal, '打开外链');
     assert.equal(en.assets.openExternal, 'Open link');
-    assert.match(html, /\/static\/js\/assets\.js\?v=20260909-assetpriority2/);
+    assert.match(html, /\/static\/js\/assets\.js\?v=\d{8}-[a-z0-9]+/);
     assert.match(html, /\/static\/css\/style\.css\?v=20260909-assetpriority2/);
 });

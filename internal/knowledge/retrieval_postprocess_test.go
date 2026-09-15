@@ -95,3 +95,13 @@ func TestApplyPostRetrieveEnforcesTokenBudgetOffline(t *testing.T) {
 		t.Fatalf("token budget ignored: docs=%v err=%v", out, err)
 	}
 }
+
+func TestBudgetSkipsOversizedCandidate(t *testing.T) {
+	model := installKnowledgeByteTokenizer(t)
+	for _, po := range []*config.PostRetrieveConfig{{MaxContextChars: 3}, {MaxContextTokens: 3}} {
+		out, err := ApplyPostRetrieve([]*schema.Document{doc("large", "oversized", .9), doc("small", "ok", .8)}, po, model, 5)
+		if err != nil || len(out) != 1 || out[0].ID != "small" {
+			t.Fatalf("fitting candidate lost: %v %v", out, err)
+		}
+	}
+}

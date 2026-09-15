@@ -17,6 +17,7 @@ func appendEinoAgenticChatModelTailMiddlewares(
 	handlers []adk.TypedChatModelAgentMiddleware[*schema.AgenticMessage],
 	cfg einoChatModelTailConfig,
 ) []adk.TypedChatModelAgentMiddleware[*schema.AgenticMessage] {
+	handlers = append(handlers, newPostToolAnalysisMiddleware())
 	handlers = append(handlers, newAgenticSystemMessageNormalizerMiddleware(cfg.logger, cfg.phase))
 	handlers = append(handlers, newAgenticContinuationUserDedupMiddleware(cfg.logger, cfg.phase))
 	if cfg.agenticSummarization != nil {

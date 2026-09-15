@@ -75,6 +75,9 @@ func newChunkEnrichLambda(maxChunks int) *compose.Lambda {
 			if d == nil || strings.TrimSpace(d.Content) == "" {
 				continue
 			}
+			if headers := MetaLookupString(d.MetaData, metaKBSectionHeaders); headers != "" {
+				d.Content = headers + "\n\n" + strings.TrimSpace(d.Content)
+			}
 			out = append(out, d)
 		}
 		if maxChunks > 0 && len(out) > maxChunks {

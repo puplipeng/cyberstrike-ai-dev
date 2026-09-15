@@ -396,7 +396,7 @@ const GitHubLeaks = (() => {
 
     function normalizeRuntimeRules(runtime) {
         const value = runtime && typeof runtime === 'object' ? runtime : {};
-        const source = Array.isArray(value.rules) ? value.rules.slice(0, 40) : [];
+        const source = Array.isArray(value.rules) ? value.rules.slice(0, 100) : [];
         const allowedStatuses = new Set(['idle', 'success', 'not_modified', 'partial', 'error']);
         const rules = source.map(rule => {
             const lastStatus = String(rule && rule.last_status || '').trim().toLowerCase();

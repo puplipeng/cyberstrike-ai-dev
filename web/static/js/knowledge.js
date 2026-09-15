@@ -1768,6 +1768,31 @@ function updateRetrievalStatsAfterDelete() {
     }
 }
 
+// Render immutable retrieval-time chunks. Never substitute the current document
+// body: it may have been edited, reindexed or deleted after this search.
+function renderRetrievalSnapshot(snapshot) {
+    const reasons = { category_identifier: '框架标识匹配', explicit_category: '指定分类', global: '全库检索' };
+    const requested = snapshot.requestedRiskType || '未指定';
+    const effective = snapshot.effectiveRiskType || '全库';
+    let html = `<p>请求分类：${escapeHtml(requested)} → 实际分类：${escapeHtml(effective)}（${escapeHtml(reasons[snapshot.routingReason] || snapshot.routingReason || '')}）</p>`;
+    if (snapshot.suggestedRiskType) {
+        html += `<p>框架匹配分类：${escapeHtml(snapshot.suggestedRiskType)}；本次未覆盖调用方指定的分类。</p>`;
+    }
+    const matches = Array.isArray(snapshot.matches) ? snapshot.matches : [];
+    if (matches.length === 0) return html + (snapshot.status === 'error' ? '<p>本次检索执行失败，请查看对应工具错误；不代表知识库没有相关内容。</p>' : '<p>本次未返回知识片段。</p>');
+    html += '<p>以下是本次实际返回的片段快照；相似度不代表知识或漏洞结论的可信度。</p>';
+    for (const match of matches) {
+        const score = Number.isFinite(match.similarity) ? (match.similarity * 100).toFixed(2) + '%' : '—';
+        const index = Number.isInteger(match.chunkIndex) ? match.chunkIndex + 1 : '—';
+        html += `<div class="retrieval-detail-item-card" style="margin-bottom:16px;padding:16px;border:1px solid var(--border-color);border-radius:8px">
+            <h4>${escapeHtml(match.title || '')}</h4>
+            <p>${escapeHtml(match.category || '')} · 片段 ${index} · 相似度 ${score}</p>
+            <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto">${escapeHtml(match.chunkText || '')}</pre>
+        </div>`;
+    }
+    return html;
+}
+
 // 显示检索日志详情
 async function showRetrievalLogDetails(index) {
     if (!retrievalLogsData || index < 0 || index >= retrievalLogsData.length) {
@@ -1779,7 +1804,7 @@ async function showRetrievalLogDetails(index) {
     
     // 获取检索到的知识项详情
     let retrievedItemsDetails = [];
-    if (log.retrievedItems && Array.isArray(log.retrievedItems)) {
+    if (!log.snapshot && log.retrievedItems && Array.isArray(log.retrievedItems)) {
         const realItemIds = log.retrievedItems.filter(id => id !== '_has_results');
         if (realItemIds.length > 0) {
             try {
@@ -1811,6 +1836,7 @@ async function showRetrievalLogDetails(index) {
 
 // 显示检索日志详情模态框
 function showRetrievalLogDetailsModal(log, retrievedItems) {
+    const returnedItemCount = log.snapshot ? (log.retrievedItems || []).filter(id => id !== '_has_results').length : retrievedItems.length;
     // 创建或获取模态框
     let modal = document.getElementById('retrieval-log-details-modal');
     if (!modal) {
@@ -1845,7 +1871,9 @@ function showRetrievalLogDetailsModal(log, retrievedItems) {
     const fullTime = formatTime(log.createdAt);
     
     let itemsHtml = '';
-    if (retrievedItems.length > 0) {
+    if (log.snapshot && log.snapshot.version === 1) {
+        itemsHtml = renderRetrievalSnapshot(log.snapshot);
+    } else if (retrievedItems.length > 0) {
         itemsHtml = retrievedItems.map((item, idx) => {
             // 提取内容预览
             let preview = item.content || '';
@@ -1869,6 +1897,7 @@ function showRetrievalLogDetailsModal(log, retrievedItems) {
                 </div>
             `;
         }).join('');
+        itemsHtml = '<p style="color:var(--text-muted)">旧记录未保存当时命中片段。以下仅为文档当前预览，不代表当时检索结果。</p>' + itemsHtml;
     } else {
         itemsHtml = '<div style="padding: 16px; text-align: center; color: var(--text-muted);">' + _t('retrievalLogs.noItemDetails') + '</div>';
     }
@@ -1898,7 +1927,7 @@ function showRetrievalLogDetailsModal(log, retrievedItems) {
                     </div>
                     <div style="padding: 12px; background: var(--bg-secondary); border-radius: 6px;">
                         <div style="font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 4px;">${_t('retrievalLogs.retrievalResult')}</div>
-                        <div style="font-weight: 500; color: var(--text-primary);">${_t('retrievalLogs.itemsCount', { count: retrievedItems.length })}</div>
+                        <div style="font-weight: 500; color: var(--text-primary);">${_t('retrievalLogs.itemsCount', { count: returnedItemCount })}</div>
                     </div>
                 </div>
             </div>
@@ -1928,7 +1957,7 @@ function showRetrievalLogDetailsModal(log, retrievedItems) {
             ` : ''}
             
             <div class="retrieval-detail-section">
-                <h3 style="margin: 0 0 12px 0; font-size: 1.125rem; color: var(--text-primary);">检索到的知识项 (${retrievedItems.length})</h3>
+                <h3 style="margin: 0 0 12px 0; font-size: 1.125rem; color: var(--text-primary);">检索到的知识项 (${returnedItemCount})</h3>
                 ${itemsHtml}
             </div>
         </div>

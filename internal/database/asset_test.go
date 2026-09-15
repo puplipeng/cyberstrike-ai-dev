@@ -2,6 +2,7 @@ package database
 
 import (
 	"cyberstrike-ai/internal/testutil/testpostgres"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -10,6 +11,79 @@ import (
 
 	"go.uber.org/zap"
 )
+
+func TestAssetFrameworkAutoTags(t *testing.T) {
+	db, err := openPostgres(testpostgres.DSN(t), "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`CREATE TABLE assets(id TEXT PRIMARY KEY,host TEXT,domain TEXT,port INTEGER,protocol TEXT,title TEXT,server TEXT,tags_json TEXT);` + assetFrameworkSchema); err != nil {
+		t.Fatal(err)
+	}
+	// Reinstallation is safe; evidence is local data and must survive upgrades.
+	if _, err = db.Exec(`INSERT INTO asset_framework_evidence VALUES ('old.example',443,'HZero','framework','local report'),('app.example',443,'Casdoor','integration','local report');` + assetFrameworkSchema); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, host, domain, proto, title, tags string
+		port                                   int
+		want                                   string
+	}{
+		{"explicit", "web.example", "web.example", "https", "HZERO 登录", `["优先级:P1"]`, 443, `["优先级:P1","框架:HZero:指纹匹配"]`},
+		{"history", "https://OLD.example:443/login", "", "https", "WAF", `[]`, 443, `["框架:HZero:历史报告"]`},
+		{"hostname", "casdoor.dev.example", "casdoor.dev.example", "https", "404", `[]`, 443, `["框架:Casdoor:疑似"]`},
+		{"association", "app.example", "app.example", "https", "Business", `[]`, 443, `["关联:Casdoor:历史报告"]`},
+		{"not-srm", "srm.example", "srm.example", "https", "SRM nginx OAuth", `[]`, 443, `[]`},
+		{"not-keyword-substring", "web.example", "web.example", "https", "myhzeroapp", `[]`, 443, `[]`},
+		{"not-ssh", "old.example", "old.example", "ssh", "", `[]`, 443, `[]`},
+		{"not-wrong-port", "old.example", "old.example", "https", "", `[]`, 8443, `[]`},
+		{"not-generated-evidence", "web.example", "web.example", "https", "", `["框架:HZero:指纹匹配","note:Casdoor"]`, 443, `["note:Casdoor"]`},
+		{"provider-fingerprint", "web.example", "web.example", "https", "", `["指纹:Casdoor"]`, 443, `["指纹:Casdoor","框架:Casdoor:指纹匹配"]`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			for i := 0; i < 2; i++ {
+				err = db.QueryRow(`INSERT INTO assets VALUES($1,$2,$3,$4,$5,$6,'',$7) ON CONFLICT(id) DO UPDATE SET title=excluded.title,tags_json=excluded.tags_json RETURNING tags_json`, tc.name, tc.host, tc.domain, tc.port, tc.proto, tc.title, tc.tags).Scan(&got)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var actual, expected []string
+				if err = json.Unmarshal([]byte(got), &actual); err != nil {
+					t.Fatal(err)
+				}
+				if err = json.Unmarshal([]byte(tc.want), &expected); err != nil {
+					t.Fatal(err)
+				}
+				if fmt.Sprint(actual) != fmt.Sprint(expected) {
+					t.Fatalf("got %v want %v", actual, expected)
+				}
+			}
+		})
+	}
+	var cleared string
+	if err = db.QueryRow(`UPDATE assets SET title='nginx' WHERE id='explicit' RETURNING tags_json`).Scan(&cleared); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(cleared, "HZero") || !strings.Contains(cleared, "优先级:P1") {
+		t.Fatalf("stale tag or lost manual priority: %s", cleared)
+	}
+}
+
+func TestAssetFrameworkTagBudget(t *testing.T) {
+	tags := []string{}
+	for i := 0; i < 30; i++ {
+		tags = append(tags, fmt.Sprintf("tag%d", i))
+	}
+	tags = append(tags, "框架:HZero:历史报告", "框架:Casdoor:指纹匹配")
+	if assetManualTagCount(tags) != 30 {
+		t.Fatal("generated labels must not consume manual budget")
+	}
+	if assetManualTagCount(append(tags, "框架:HZero:invented")) != 31 {
+		t.Fatal("only reserved labels are exempt")
+	}
+}
 
 func TestAssetStatsPostgresPeriodsScopesAndUTCBoundaries(t *testing.T) {
 	db, err := NewDB(testpostgres.DSN(t), zap.NewNop())

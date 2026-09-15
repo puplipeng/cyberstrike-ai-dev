@@ -48,3 +48,7 @@ github_leak_monitor:
 赋值值必须满足对应的最小长度、字符类别和熵要求。空值、`example`、`sample`、`dummy`、`changeme`、`your-*`、`API_KEY_HERE`、测试/脱敏占位符、重复字符与典型顺序样例会被排除。环境变量、模板表达式、配置对象、YAML alias、Vault/Secret Manager、容器密钥文件等引用也不会作为明文泄露入库。普通 `password`/`token` 单词不会命中；裸 `token=` 和密码字段使用更严格阈值。OAuth client ID 属于公开标识符，只能作为检索锚点，即使与 client secret 同时出现也只保存 secret finding。
 
 GitHub Code Search 的结果只是候选情报：它只覆盖默认分支，对大文件、历史提交、其他分支、Gist、Issue 和 PR 内容并不完整；`incomplete_results` 会被记录为部分结果，不能据此认定没有泄露。
+
+## 规则容量
+
+最多保存 100 条规则，每条最多 6 个 AND 关键词。请求串行执行并保持限速；一轮结束后等待配置的轮询间隔，规则较多时整轮可能持续数小时。公开发布版只存储脱敏标记和指纹，不存储或展示完整凭据，也不验证凭据是否有效。

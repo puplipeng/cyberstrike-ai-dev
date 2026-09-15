@@ -1,0 +1,24 @@
+name: asset_fingerprint_selected
+command: python3
+args: [scripts/asset_inventory/fingerprint.py]
+enabled: true
+short_description: 识别选定资产的 Web 技术框架并写入标签
+description: |
+  只处理给定的已入库资产 ID，每次 1-100 个。读取公开首页及同站引用脚本，
+  不登录、不检查漏洞、不扩展目标。不访问私网地址。自动回写技术与指纹状态标签。
+  job 必须使用任务消息给定的唯一 ID；重试相同 job 续跑，重新识别使用新的 job。
+  工具已完成数据库回写，无需调用漏洞记录或扫描状态更新工具。
+required_python_modules: [yaml]
+parameters:
+  - name: job
+    type: string
+    required: true
+    flag: --job
+    format: flag
+    description: 本次任务的唯一 ID，小写字母、数字、连字符，最多 64 字符
+  - name: asset_ids
+    type: string
+    required: true
+    flag: --asset-ids
+    format: flag
+    description: 原样传入任务消息中的逗号分隔资产 ID，不接受 URL

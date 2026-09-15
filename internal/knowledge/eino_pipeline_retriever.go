@@ -42,6 +42,16 @@ func (p *knowledgePipelineRetriever) Retrieve(ctx context.Context, query string,
 	}
 
 	ro := retriever.GetCommonOptions(nil, opts...)
+	if riskType, _ := ro.DSLInfo[DSLRiskType].(string); strings.TrimSpace(riskType) == "" {
+		req, _, routeErr := p.base.resolveSearchRequest(ctx, &SearchRequest{Query: q, RiskType: riskType})
+		if routeErr != nil {
+			return nil, routeErr
+		}
+		if req.RiskType != "" {
+			opts = append(opts, retriever.WithDSLInfo(mergeRoutingDSL(ro.DSLInfo, req.RiskType)))
+			ro = retriever.GetCommonOptions(nil, opts...)
+		}
+	}
 	finalTopK := 5
 	if p.base.config != nil && p.base.config.TopK > 0 {
 		finalTopK = p.base.config.TopK

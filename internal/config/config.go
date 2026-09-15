@@ -1122,7 +1122,7 @@ const (
 	DefaultGitHubLeakLookbackDays    = 365
 	MinGitHubLeakLookbackDays        = 1
 	MaxGitHubLeakLookbackDays        = 3650
-	MaxGitHubLeakRules               = 40
+	MaxGitHubLeakRules               = 100
 	MaxGitHubLeakKeywords            = 6
 	MaxGitHubLeakKeywordBytes        = 200
 	MaxGitHubLeakRuleNameBytes       = 100
@@ -2314,8 +2314,9 @@ func (c RerankConfig) ModelEffective(provider string) string {
 
 // RetrievalConfig 检索配置
 type RetrievalConfig struct {
-	TopK                int     `yaml:"top_k" json:"top_k"`                               // 检索Top-K
-	SimilarityThreshold float64 `yaml:"similarity_threshold" json:"similarity_threshold"` // 余弦相似度阈值
+	Aliases             map[string][]string `yaml:"aliases,omitempty" json:"aliases,omitempty"`       // canonical term -> multilingual aliases
+	TopK                int                 `yaml:"top_k" json:"top_k"`                               // 检索Top-K
+	SimilarityThreshold float64             `yaml:"similarity_threshold" json:"similarity_threshold"` // 余弦相似度阈值
 	// SubIndexFilter 非空时仅保留 sub_indexes 含该标签（逗号分隔之一）的行；sub_indexes 为空的旧行仍返回。
 	SubIndexFilter string           `yaml:"sub_index_filter,omitempty" json:"sub_index_filter,omitempty"`
 	MultiQuery     MultiQueryConfig `yaml:"multi_query" json:"multi_query"`

@@ -23,7 +23,7 @@ test('canonical AND rules trim, de-duplicate, sort and escape literal terms', ()
 });
 
 test('rule limits match the backend boundaries', () => {
-    assert.equal(rules.constants.MAX_RULES, 40);
+    assert.equal(rules.constants.MAX_RULES, 100);
     assert.equal(rules.constants.MAX_TERMS, 6);
     assert.match(rules.normalizeName('美'.repeat(34)).error, /100 字节/);
     assert.match(rules.normalizeName('bad\u2028name').error, /单行文本/);
@@ -38,7 +38,11 @@ test('rule limits match the backend boundaries', () => {
     }));
     const validation = rules.validateRules(tooMany);
     assert.equal(validation.valid, false);
-    assert.match(validation.globalErrors.join(''), /40/);
+    assert.match(validation.globalErrors.join(''), /100/);
+    const atLimit = rules.validateRules(tooMany.slice(0, 100));
+    assert.equal(atLimit.valid, true);
+    assert.equal(atLimit.rules.length, 100);
+    assert.equal(rules.rulesFromConfig({ rules: atLimit.rules }).length, 100);
 });
 
 test('validation rejects empty rows, duplicate names and duplicate canonical queries', () => {

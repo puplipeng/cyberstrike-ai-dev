@@ -2056,6 +2056,7 @@
                         <div class="modal-header"><div><h2 id="asset-scan-title" data-i18n="assets.scanTitle">扫描资产</h2><p id="asset-scan-subtitle" class="asset-page-subtitle"></p></div><span class="modal-close" onclick="closeAssetScanModal()">&times;</span></div>
                         <div class="modal-body">
                             <div id="asset-scan-targets" class="asset-scan-targets"></div>
+                            <label class="asset-editor-field"><span>扫描类型</span><select id="asset-scan-type" onchange="updateAssetScanType()"><option value="vulnerability">漏洞扫描</option><option value="fingerprint">指纹识别（技术框架 → 资产标签）</option></select></label>
                             <section id="asset-scan-skill-guide" class="asset-scan-guide" aria-labelledby="asset-scan-skill-guide-title" data-skill-name="src-6k-asset-scan" data-skill-path="skills/src-6k-asset-scan/SKILL.md">
                                 <div class="asset-scan-guide-heading">
                                     <div><h3 id="asset-scan-skill-guide-title" data-i18n="assets.skillGuideTitle">固定扫描指南</h3><p data-i18n="assets.skillGuideHint">发送到对话或创建批量任务时，平台会自动注入该指南，用户提示词无法移除或替换它。</p></div>
@@ -4178,7 +4179,7 @@
                                             <div class="ghl-settings-rules-header">
                                                 <div>
                                                     <strong>监控规则</strong>
-                                                    <small class="form-hint">最多 40 条；每条最多 6 个同时命中词。规则按顺序串行请求。</small>
+                                                    <small class="form-hint">最多 100 条；每条最多 6 个同时命中词。规则按顺序串行请求，规则越多单轮耗时越长，轮次结束后再等待配置间隔。</small>
                                                 </div>
                                                 <button type="button" id="github-leak-rule-add" class="btn-secondary btn-small">新增规则</button>
                                             </div>
@@ -6888,7 +6889,7 @@
     <script src="/static/js/ui-dialog.js"></script>
     <script src="/static/js/notifications.js?v=20260830-dismiss1"></script>
     <script src="/static/js/info-collect.js?v=20260830-dismiss1"></script>
-    <script src="/static/js/assets.js?v=20260909-assetpriority2"></script>
+    <script src="/static/js/assets.js?v=20260911-framework3"></script>
     <script src="/static/js/agents.js"></script>
     <script src="/static/js/dashboard.js?v=20260829-1"></script>
     <script src="/static/js/chat-scroll.js?v=20260830-pageview1"></script>
@@ -6896,7 +6897,7 @@
     <script src="/static/js/chat.js?v=20260903-iterlimit1"></script>
     <script src="/static/js/chat-plan-progress.js?v=20260815-1"></script>
     <script src="/static/js/hitl.js?v=20260819-1"></script>
-    <script src="/static/js/github-leak-rules.js?v=20260902-rules2"></script>
+    <script src="/static/js/github-leak-rules.js?v=20260914-capacity100"></script>
     <script src="/static/js/settings.js?v=20260903-budget100m1"></script>
     <script src="/static/js/audit-datetime-picker.js"></script>
     <script src="/static/js/audit.js?v=20260830-dismiss1"></script>
@@ -6904,13 +6905,13 @@
     <script src="/static/vendor/xterm.js"></script>
     <script src="/static/vendor/xterm-addon-fit.js"></script>
     <script src="/static/js/terminal.js?v=20260829-security1"></script>
-    <script src="/static/js/knowledge.js?v=20260830-dismiss1"></script>
+    <script src="/static/js/knowledge.js?v=20260914-retrieval-snapshot1"></script>
     <script src="/static/js/skills.js"></script>
     <script src="/static/js/fact-graph.js"></script>
     <script src="/static/js/projects.js?v=20260829-1"></script>
     <script src="/static/js/vulnerability.js?v=15"></script>
     <script src="/static/js/vulnerability-intel.js?v=3"></script>
-    <script src="/static/js/github-leaks.js?v=20260902-lookback1"></script>
+    <script src="/static/js/github-leaks.js?v=20260914-capacity100"></script>
     <script src="/static/js/asset-monitor.js?v=20260904-1"></script>
     <script src="/static/js/skill-library.js?v=5"></script>
     <script src="/static/js/ssh.js?v=20260829-fixes1"></script>
